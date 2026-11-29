@@ -19,7 +19,7 @@ timea = time.time()
 # Initialize OCR and AHK once
 logging.disable(logging.DEBUG)
 logging.disable(logging.WARNING)
-ocr = PaddleOCR(lang="ch")
+ocr = PaddleOCR(use_angle_cls=True, lang="ch", enable_mkldnn=False)
 
 ahk = AHK(executable_path="AutoHotkeyU64.exe")
 
@@ -41,26 +41,26 @@ nutFlag = config.get("nutFlag", True)
 lua = config.get("luaFlag", False)
 stopTimer = config.get("stopTimer", 120)
 
-def checkRed(image):
+def checkRed(image, percentage_threshold=0.4):
     image = image.astype(np.int32)
-    red_threshold = 150  # Intensity
-    percentage_threshold = 0.4  # threshold
+    red_threshold = 120          # intensity
+    ratio_threshold = 2.5        # R must dominate G and B, not just exceed them
 
-    red_channel = image[:, :, 0]  # R
-    green_channel = image[:, :, 1]  # G
-    blue_channel = image[:, :, 2]  # B
+    red_channel = image[:, :, 0]
+    green_channel = image[:, :, 1]
+    blue_channel = image[:, :, 2]
 
-    red_dominant = (red_channel > red_threshold) & (red_channel > green_channel+50) & (red_channel > blue_channel+50)
-
+    red_dominant = (red_channel > red_threshold) & \
+                   (red_channel > green_channel * ratio_threshold) & \
+                   (red_channel > blue_channel * ratio_threshold)
 
     red_pixel_count = np.sum(red_dominant)
     total_pixel_count = image.shape[0] * image.shape[1]
     red_percentage = red_pixel_count / total_pixel_count
 
-
     return red_percentage > percentage_threshold
 
-def imageOcr(image, crop_ratios=(0, 0, 1, 1), matchText="", flag = 1):
+def imageOcr(image, crop_ratios = (0, 0, 1, 1), matchText = "", flag = 1, minRed = 0.4):
     #crop using ratio
     img_width, img_height = image.size
     left = int(img_width * crop_ratios[0])
@@ -71,7 +71,7 @@ def imageOcr(image, crop_ratios=(0, 0, 1, 1), matchText="", flag = 1):
     cropped_array = image_array[top:bottom, left:right]
 
     if flag == 3:
-        return checkRed(cropped_array), cropped_array
+        return checkRed(cropped_array, minRed), cropped_array
 
     result = ocr.ocr(cropped_array, cls=True)
     
@@ -197,25 +197,35 @@ while True:
             ahk.block_input("MouseMoveOff")
             print(" Relic selection finished")
 
-    warningFlag, cropped_array = imageOcr(screenshot, (0.4, 0.3, 0.6, 1), "按住来复活", flag = 2)
-    if warningFlag:
-        print ("death flag detected")
+    #warningFlag, cropped_array = imageOcr(screenshot, (0.4, 0.3, 0.6, 1), "按住来复活", flag = 2)
+    #if warningFlag:
+    #    print ("death flag detected")
+    warningFlag = False #nyx prime
+
+    # Candidate locations of the low-oxygen (life support) alarm icon.
+    # (x1, y1, x2, y2) as fractions of the window, plus the minimum red area fraction.
+    OXYGEN_REGIONS = [
+        {"name": "objective_line", "box": (0.0266, 0.1537, 0.0396, 0.1722), "minRed": 0.4},  # 0.838
+        {"name": "reactant_line",  "box": (0.0266, 0.1796, 0.0396, 0.1963), "minRed": 0.4},  # 0.782
+        # {"name": "no_objective", "box": (0.0250, 0.1120, 0.0396, 0.1305), "minRed": 0.4},
+        # add more layouts here
+    ]
 
 
-    flag2, _ = imageOcr(screenshot, (0.025, 0.19, 0.033, 0.20), "", flag = 3)
-    if flag2:
+    hitRegion = None
+    for region in OXYGEN_REGIONS:
+        flag2, _ = imageOcr(screenshot, region["box"], "", flag=3, minRed=region["minRed"])
+        if flag2:
+            hitRegion = region["name"]
+            break            # one alarm is one event, no need to test the rest
+
+    if hitRegion:
         oxygenCount += 1
-        print("oxygen limit")
-
-    flag2, _ = imageOcr(screenshot, (0.025, 0.15, 0.03, 0.16), "", flag = 3)
-    if flag2:
-        oxygenCount += 1
-        print("oxygen limit")
-
-    flag2, _ = imageOcr(screenshot, (0.025, 0.21, 0.03, 0.22), "", flag = 3)
-    if flag2:
-        oxygenCount += 1
-        print("oxygen limit")
+        timeStamp = time.strftime("%y%m%d_%H%M%S")
+        screenshot.save(f"debug/{timeStamp}_{hitRegion}.png", "PNG")
+        print(f"Oxygen flag at {hitRegion} ({oxygenCount}/3)")
+    else:
+        oxygenCount = 0      # require 3 consecutive frames
     
     # Death detected, pause the game
     timeb = time.time()
@@ -235,7 +245,7 @@ while True:
         if warningFlag:
             input("Death flag detected, Press [Enter] to exit...")
             raise Exception("Check death")
-        elif oxygenCount > 3:
+        elif oxygenCount >= 3:
             input("Oxygen flag detected, Press [Enter] to exit...")
             raise Exception("Check oxygen")
         else:
