@@ -221,8 +221,8 @@ while True:
 
     if hitRegion:
         oxygenCount += 1
-        timeStamp = time.strftime("%y%m%d_%H%M%S")
-        screenshot.save(f"debug/{timeStamp}_{hitRegion}.png", "PNG")
+        #timeStamp = time.strftime("%y%m%d_%H%M%S")
+        #screenshot.save(f"debug/{timeStamp}_{hitRegion}.png", "PNG")
         print(f"Oxygen flag at {hitRegion} ({oxygenCount}/3)")
     else:
         oxygenCount = 0      # require 3 consecutive frames
